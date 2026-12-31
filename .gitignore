@@ -1,0 +1,21 @@
+# 研究室固有の情報
+local/
+output/
+
+# Slack認証情報・環境変数
+.env
+.env.*
+
+# Python実行環境
+.venv/
+__pycache__/
+*.py[cod]
+
+# macOS
+.DS_Store
+
+# 生成ファイル
+*.zip
+*.png
+*.csv
+*.log
