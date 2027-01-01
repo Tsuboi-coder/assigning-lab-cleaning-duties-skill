@@ -29,8 +29,9 @@ __pycache__/
 
 # 原本や設定を local/ の外に誤って置いた場合の保護
 *掃除当番*.md
-2027.json
-history-2026.json
+[0-9][0-9][0-9][0-9].json
+/config.json
+history-*.json
 destination.json
 context.json
 *-jobs.json

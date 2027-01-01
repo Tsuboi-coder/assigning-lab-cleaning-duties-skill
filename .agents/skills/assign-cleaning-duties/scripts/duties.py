@@ -1,6 +1,6 @@
 # /// script
 # requires-python = ">=3.10"
-# dependencies = ["pillow>=10", "tzdata"]
+# dependencies = ["pillow>=10", "tzdata", "jpholiday>=1.0"]
 # ///
 """Offline cleaning calendar, review snapshots and connector ledger."""
 
@@ -17,39 +17,37 @@ from pathlib import Path
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
+import jpholiday
+from functools import lru_cache
 from PIL import Image, ImageDraw, ImageFont
 
 L = Path(__file__).resolve().parents[4] / "local"
-C = L / "2027.json"
+C = L / "config.json"
 JST = ZoneInfo("Asia/Tokyo")
-START = date(2027, 1, 4)
 DAY = timedelta(days=1)
 TASKS = {
     "実験室": ["ピペット・器具・溶媒", "イオン交換水・エバポ", "掃除機・ごみ捨て"],
     "居室": ["掃除機", "水道", "クイックルワイパー・はたき"],
 }
-HOLIDAYS = {
-    date(2027, int(s[:2]), int(s[2:]))
-    for s in [
-        "0101",
-        "0111",
-        "0211",
-        "0223",
-        "0321",
-        "0322",
-        "0429",
-        "0503",
-        "0504",
-        "0505",
-        "0719",
-        "0811",
-        "0920",
-        "0923",
-        "1011",
-        "1103",
-        "1123",
-    ]
-}
+
+
+def config_path():
+    paths = set(L.glob("[0-9][0-9][0-9][0-9].json"))
+    if C.exists():
+        paths.add(C)
+    if len(paths) > 1:
+        raise ValueError("設定ファイルが複数あります。使用する名簿を確認してください")
+    return next(iter(paths), C)
+
+
+@lru_cache(maxsize=64)
+def holidays(year):
+    return frozenset(day for day, _ in jpholiday.year_holidays(year))
+
+
+def first_monday(year):
+    first = date(year, 1, 1)
+    return first + (-first.weekday() % 7) * DAY
 
 
 def load(path):
@@ -103,7 +101,7 @@ def history_lines(path):
         lines.append("### " + room)
         if isinstance(archive, list):
             rows = [
-                (datetime.fromisoformat(w["date"]).strftime("%m/%d"), w["rooms"][room]["cells"])
+                (w["date"], w["rooms"][room]["cells"])
                 for w in archive
             ]
         else:
@@ -114,16 +112,22 @@ def history_lines(path):
     return lines
 
 
-def parse_history(path):
+def parse_history(path, year=None):
+    lines = history_lines(path)
+    if year is None:
+        hints = {int(y) for text in [path.stem, *[l for l in lines if l.startswith("# ")]]
+                 for y in re.findall(r"(?<![0-9])([12][0-9]{3})(?![0-9])", text)}
+        if len(hints) == 1:
+            year = hints.pop()
     tables = {room: {} for room in TASKS}
     room = None
-    for line, raw in enumerate(history_lines(path), 1):
+    for line, raw in enumerate(lines, 1):
         row = raw.strip()
         if row.startswith("#"):
             match = re.fullmatch(r"###\s+(実験室|居室)", row)
             room = match[1] if match else None
             continue
-        if room and re.match(r"^\d{1,2}/\d{1,2}\s*\|", row):
+        if room and re.match(r"^(?:\d{4}[/-])?\d{1,2}[/-]\d{1,2}\s*\|", row):
             row = "|" + row
         if not room or not row.startswith("|"):
             continue
@@ -133,8 +137,13 @@ def parse_history(path):
             continue
         if len(cells) != 4:
             raise ValueError(f"{where} 列数異常")
+        token = cells[0].replace("-", "/")
+        if re.fullmatch(r"\d{1,2}/\d{1,2}", token):
+            if year is None:
+                raise ValueError(f"{where} 履歴年を --history-year で指定してください")
+            token = f"{year}/{token}"
         try:
-            d = datetime.strptime("2026/" + cells[0], "%Y/%m/%d").date()
+            d = datetime.strptime(token, "%Y/%m/%d").date()
         except ValueError:
             raise ValueError(f"{where} 不正日付") from None
         if d in tables[room]:
@@ -161,8 +170,8 @@ def parse_history(path):
     return tables
 
 
-def audit(path):
-    tables = parse_history(path)
+def audit(path, year=None):
+    tables = parse_history(Path(path), year)
     dates = sorted(set().union(*tables.values()))
     if not dates:
         raise ValueError("履歴表がありません")
@@ -205,13 +214,22 @@ def audit(path):
     return weeks
 
 
-def init(history):
-    archive = L / "history-2026.json"
-    if C.exists() or archive.exists():
+def init(history, year=None, history_year=None, start=None):
+    if config_path().exists():
         raise ValueError("初期化済み。既存設定・履歴を保持します")
+    if not history and history_year is not None:
+        raise ValueError("履歴ファイルが必要です")
+    if start and year is not None:
+        raise ValueError("--year と --start は同時に指定できません")
     roster = {}
     if history:
-        weeks = audit(Path(history))
+        weeks = audit(Path(history), history_year)
+        last = date.fromisoformat(weeks[-1]["date"])
+        archive = L / f"history-{last.year}.json"
+        if archive.exists():
+            raise ValueError("既存履歴を保持します")
+        if year is None:
+            year = last.year + 1
         for room, data in weeks[-1]["rooms"].items():
             roster[room] = {"names": rotate(data["names"]), "counts": data["counts"]}
     else:
@@ -220,13 +238,17 @@ def init(history):
                 "names": [room[0] + str(i + 1) for i in range(sum(counts))],
                 "counts": counts,
             }
+    if start is None:
+        start = first_monday(year if year is not None else datetime.now(JST).year)
+    if start.weekday() or (history and start <= last):
+        raise ValueError("開始日は最終履歴より後の月曜日を指定してください")
     config = {
         "ready": False,
         "closed": [],
         "opened": [],
         "skip": [],
         "force": [],
-        "rosters": {str(START): roster},
+        "rosters": {str(start): roster},
     }
     plan(config)
     if history:
@@ -234,17 +256,24 @@ def init(history):
     save(C, config, create=True)
 
 
-def plan(config):
+def plan(config, through_year=None):
     closed, opened, skip, force, changes = (
         set(map(date.fromisoformat, config[k])) for k in ("closed", "opened", "skip", "force", "rosters")
     )
     if closed & opened or skip & force:
         raise ValueError("カレンダー指定が競合しています")
-    if any(d.weekday() or d < START or d.year != 2027 for d in skip | force | changes):
-        raise ValueError("編成・skip・force は2027年の月曜指定")
+    if not changes:
+        raise ValueError("開始週の名簿が必要です")
+    start = min(changes)
+    if any(d.weekday() or d < start for d in skip | force | changes):
+        raise ValueError("編成・skip・force は開始週以降の月曜指定")
+    end_year = start.year if through_year is None else through_year
+    if end_year < start.year or end_year >= 9999:
+        raise ValueError("対象年を確認してください")
+    end = date(end_year + 1, 1, 1)
     rows, active = [], {}
-    for i in range(52):
-        mon = START + 7 * i * DAY
+    for offset in range(0, (end - start).days, 7):
+        mon = start + offset * DAY
         updates = config["rosters"].get(str(mon), {})
         if set(updates) - TASKS.keys():
             raise ValueError(f"{mon} 不明な所属")
@@ -266,7 +295,7 @@ def plan(config):
                 raise ValueError(f"{mon} {room} 人数・名前・重複を確認")
             seen.update(names)
         days = sorted(
-            ({mon + j * DAY for j in range(5)} - HOLIDAYS - closed)
+            ({d for d in (mon + j * DAY for j in range(5)) if d not in holidays(d.year)} - closed)
             | {d for d in opened if mon <= d < mon + 7 * DAY}
         )
         if not days and mon in force:
@@ -296,9 +325,11 @@ def body(row):
 
 
 def month_rows(config, month):
-    if not re.fullmatch(r"2027-(0[1-9]|1[0-2])", month):
-        raise ValueError("2027-MM を指定")
-    return [r for r in plan(config) if str(r[4])[:7] == month]
+    if not re.fullmatch(r"[0-9]{4}-(0[1-9]|1[0-2])", month):
+        raise ValueError("YYYY-MM を指定")
+    if config["rosters"] and month < min(config["rosters"])[:7]:
+        raise ValueError("開始月より前の当番は計算できません")
+    return [r for r in plan(config, int(month[:4])) if str(r[4])[:7] == month]
 
 
 def render(rows, month, path):
@@ -357,7 +388,7 @@ def render(rows, month, path):
         y += 32
     image = Image.new("RGB", (w, y), "white")
     draw = ImageDraw.Draw(image)
-    draw.text((36, 28), f"掃除当番表    2027年{int(month[-2:])}月", font=title, fill=ink)
+    draw.text((36, 28), f"掃除当番表    {month[:4]}年{int(month[-2:])}月", font=title, fill=ink)
     for x, y, right, bottom, text, f, bg, fg in commands:
         draw.rectangle((x, y, right - 2, bottom - 2), fill=bg)
         draw.multiline_text((x + 18, y + 16), text, font=f, fill=fg, spacing=9)
@@ -389,7 +420,7 @@ def jobs(config, month):
 
 
 def preview(month):
-    config = load(C)
+    config = load(config_path())
     rows = month_rows(config, month)
     render(rows, month, L / (month + ".png"))
     snapshot = jobs(config, month)
@@ -407,9 +438,10 @@ def select(snapshot, scope):
 def weekly_target(config, now):
     today = now.astimezone(JST).date()
     # Select by calendar date only. Delivery history must never advance the target.
-    row = next((r for r in plan(config) if r[4] >= today), None)
-    if row is None:
-        raise ValueError("対象週は2027年の運用範囲外です")
+    horizon = (today + 14 * DAY).year
+    row = next((r for r in plan(config, horizon) if r[4] >= today), None)
+    if row is None or row[0] > today + 7 * DAY:
+        raise ValueError("対象週は名簿の運用範囲外です")
     if not row[3]:
         raise ValueError(f"{row[0]}週は全休のため投稿しません")
     return str(row[4])[:7], "week-" + str(row[0])
@@ -423,7 +455,7 @@ def destination():
 
 def weekly(now=None):
     """Prepare one text candidate. No claim or external operation."""
-    config = load(C)
+    config = load(config_path())
     month, key = weekly_target(config, now or datetime.now(JST))
     snapshot = jobs(config, month)
     save(L / (month + "-jobs.json"), snapshot)
@@ -507,7 +539,7 @@ def claim(snapshot, key, context, now=None):
 
     def reserve(entries):
         timestamp = now or datetime.now(JST)
-        config = load(C)
+        config = load(config_path())
         if config["ready"] is not True:
             raise ValueError("ready が無効です")
         if context.get("weekly"):
@@ -585,10 +617,15 @@ def main():
     parser = argparse.ArgumentParser()
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("weekly")
-    sub.add_parser("init").add_argument("history", nargs="?")
+    p = sub.add_parser("init")
+    p.add_argument("history", nargs="?")
+    p.add_argument("--year", type=int, help="当番を開始する年")
+    p.add_argument("--start", type=date.fromisoformat, help="開始週の月曜 YYYY-MM-DD")
+    p.add_argument("--history-year", type=int, help="年を省略した履歴の日付に使う年")
     p = sub.add_parser("audit")
     p.add_argument("history", type=Path)
     p.add_argument("--json", action="store_true")
+    p.add_argument("--history-year", "--year", type=int)
     for name in ("preview", "jobs", "claim"):
         p = sub.add_parser(name)
         p.add_argument("month")
@@ -610,11 +647,11 @@ def main():
     args = parser.parse_args()
     try:
         if args.command == "init":
-            init(args.history)
+            init(args.history, args.year, args.history_year, args.start)
         elif args.command == "weekly":
             print(dump(weekly()))
         elif args.command == "audit":
-            weeks = audit(args.history)
+            weeks = audit(args.history, args.history_year)
             if args.json:
                 print(dump(weeks))
             else:
@@ -636,7 +673,7 @@ def main():
         elif args.command == "preview":
             print(dump(preview(args.month)))
         elif args.command in ("jobs", "claim"):
-            month_rows(load(C), args.month)
+            month_rows(load(config_path()), args.month)
             snapshot = load(L / (args.month + "-jobs.json"))
             if any(not j["key"].startswith("week-") or "file" in j for j in snapshot["items"]):
                 raise ValueError("旧形式の候補です。preview で週次本文を再生成してください")

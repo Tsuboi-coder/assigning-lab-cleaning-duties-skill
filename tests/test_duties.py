@@ -17,7 +17,7 @@ class TestDuties(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.path = Path(tmp.name)
         with patch.object(engine, "L", self.path), patch.object(engine, "C", self.path / "2027.json"):
-            engine.init(None)
+            engine.init(None, year=2027)
             self.config = engine.load(engine.C)
 
     def test_calendar(self):
@@ -166,7 +166,7 @@ class Calendar(Local):
         self.assertEqual([(r[1], ids(r[2]["実験室"]), ids(r[2]["居室"])) for r in rows], expected)
         self.assertNotIn("（", engine.body(rows[0]))
         with self.assertRaises(ValueError):
-            engine.init(None)
+            engine.init(None, year=2027)
         self.assertEqual(engine.load(engine.C), self.config)
 
     def test_times(self):
@@ -261,7 +261,7 @@ class Calendar(Local):
                 "居室": {"12/14": [["E"], ["F"], ["G"]], "12/21": [["F"], ["G"], ["E"]]},
             },
         )
-        self.assertEqual(engine.audit(archive)[1]["left"], {"A": "実験室"})
+        self.assertEqual(engine.audit(archive, year=2026)[1]["left"], {"A": "実験室"})
 
     def test_full_closure_and_long_names(self):
         self.config["closed"] = [f"2027-01-0{i}" for i in range(4, 9)]

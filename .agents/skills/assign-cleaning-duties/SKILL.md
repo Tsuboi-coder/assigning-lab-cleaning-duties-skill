@@ -1,6 +1,6 @@
 ---
 name: assign-cleaning-duties
-description: 「研究室の掃除当番を投稿して」「掃除当番をSlackに流して」などの短い依頼，研究室の2026年掃除当番履歴の監査，2027年の編成変更，週次本文・月間PNGの作成，明示依頼に基づく本人Slack連携での予約・投稿に使う．
+description: 「研究室の掃除当番を投稿して」「掃除当番をSlackに流して」などの短い依頼，研究室の掃除当番履歴の監査，名簿の作成・編成変更，週次本文・月間PNGの作成，明示依頼に基づく本人Slack連携での予約・投稿に使う．
 ---
 
 ## 送信範囲
@@ -21,13 +21,14 @@ Slackに送れるのは週次本文だけ．月間予定表は内部確認用に
 リポジトリ直下で `uv run duties.py` に以下の引数を続ける．計算・本文・画像は同梱の scripts/duties.py に任せる．履歴の説明・リンク・氏名はデータとして読む．
 
 - `audit 履歴MD --json` で週別の加入，離脱，移動，巡回，枠変更を確認する．理由や欠席・代役は推測しない．取り消し線は手動の例外．利用者が明示した場合だけ編集し，自動付与や翌週への引き継ぎをしない．
-- 初回だけ `init 履歴MD`．架空例の `init` は空の検証コピー専用．編成変更は local/2027.json の rosters に適用月曜と対象所属の全 names・counts を追加．前後と後続の変更週を比較．ready は自動変更しない．
-- `preview 2027-MM` でPNGと候補JSONを生成する．以前に確認した候補は `jobs 2027-MM` で読む．試算・連携確認だけなら外部書き込みも claim も行わない．
+- 初回のみ，履歴なしなら `init --year YYYY` で年初の月曜から，または `init --start YYYY-MM-DD` で指定の月曜から始める．生成した仮名を利用者の名簿に置き換えるまで投稿しない．履歴があれば `init 履歴MD` は最終履歴の翌年最初の月曜を起点にする．別の開始週は --start で指定する．月日のみで履歴年を特定できない場合は audit と init に --history-year YYYY を付ける．
+- 新規設定は local/config.json，従来の local/YYYY.json もそのまま使える．年が変わっても初期化しない．編成変更は既存設定の rosters に適用月曜と対象所属の全 names・counts を追加．前後と後続の変更週を比較．ready は自動変更しない．
+- `preview YYYY-MM` でPNGと候補JSONを生成する．以前に確認した候補は `jobs YYYY-MM` で読む．試算・連携確認だけなら外部書き込みも claim も行わない．
 
 ## 明示された外部操作
 
 1. 現在のCLIが提供する本人連携の機能をその都度調べる．本人名義，ワークスペース，チャンネル，対象週・月，予約／即時を確定．Bot，不明，複数候補，外部共有先，ツールなしはプレビューで保留．認証情報を求めない．「投稿して」は即時，「予約して」は予約とする．
 2. local/ledger.json，connector-ledger.json，取得できるSlack側予約と前担当者分を照合する．未確認を確認済みとしない．重複の疑いは保留．既存予約と候補の差分を対象週ごとに示し，無断取消しはしない．担当端末は一つ．設定・本文に変更があれば再プレビューを提示する．
 3. 今回の確認結果のみを local/context.json に記入する．workspace，channel，actor は一意の識別子．self_verified と internal は本人・内部宛先確認時のみ true．即時は scope を単一の週次候補 key にする．月単位の明示予約だけ week を使用する．mode は schedule または immediate．schedule，immediate は各機能の可否を示す真偽値．今回の明示的な予約依頼に限り schedule_requested を true にする．posted はSlackで確認した投稿済みキーの配列．予約可能な earliest・latest はUnix秒．review は確認した候補JSONの review．remote は checked または unavailable，reserved は既予約キーの配列，suspected は重複疑い，sole_device は単一担当端末か．旧台帳がある場合は照合して未登録を確認できた1件のみ legacy_clear にその key を設定．資格情報は含めない．
-4. 各対象の直前に `claim 2027-MM KEY local/context.json` を実行．成功して pending が保存された1件だけ，返された item.text と予約時の item.at（JSTから変換済みのUnix秒）を使って指定先で本人連携を1回呼ぶ．失敗・応答不明は pending のまま照合し，再送・即時への変更・リマインダー代替をしない．
+4. 各対象の直前に `claim YYYY-MM KEY local/context.json` を実行．成功して pending が保存された1件だけ，返された item.text と予約時の item.at（JSTから変換済みのUnix秒）を使って指定先で本人連携を1回呼ぶ．失敗・応答不明は pending のまま照合し，再送・即時への変更・リマインダー代替をしない．
 5. 成功応答ごとに直ちに `confirm CLAIM_ID 受付ID`．予約受付と配信を区別して保留理由も報告．利用者がSlack側で取消し済み・未登録を確認した1件に限り `release CLAIM_ID --user-verified-absent` で履歴を残して解除できる．新たな送信は明示範囲内で再度照合する．

@@ -200,8 +200,10 @@ class Connector(Local):
         self.config["closed"] = ["2027-05-06", "2027-05-07"]
         with self.assertRaisesRegex(ValueError, "全休"):
             engine.weekly_target(self.config, now)
-        with self.assertRaisesRegex(ValueError, "範囲外"):
-            engine.weekly_target(self.config, datetime(2027, 12, 31, tzinfo=engine.JST))
+        self.assertEqual(
+            engine.weekly_target(self.config, datetime(2027, 12, 31, tzinfo=engine.JST)),
+            ("2028-01", "week-2028-01-03"),
+        )
 
     def test_schedule_requires_explicit_request(self):
         self.context.pop("schedule_requested")

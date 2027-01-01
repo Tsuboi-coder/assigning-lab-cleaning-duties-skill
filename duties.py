@@ -1,6 +1,6 @@
 # /// script
 # requires-python = ">=3.10"
-# dependencies = ["pillow>=10", "tzdata"]
+# dependencies = ["pillow>=10", "tzdata", "jpholiday>=1.0"]
 # ///
 """Run the bundled skill from the repository root."""
 from pathlib import Path
