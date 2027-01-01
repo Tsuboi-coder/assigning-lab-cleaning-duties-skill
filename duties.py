@@ -1,6 +1,6 @@
 # /// script
 # requires-python = ">=3.10"
-# dependencies = ["pillow>=10", "slack-sdk>=3.27", "tzdata"]
+# dependencies = ["pillow>=10", "tzdata"]
 # ///
 """Run the bundled skill from the repository root."""
 from pathlib import Path

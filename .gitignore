@@ -19,3 +19,24 @@ __pycache__/
 *.png
 *.csv
 *.log
+# 履歴原本・ローカル認証・台帳
+*history*.md
+!tests/fixtures/cleaning-history-fixture-2026.md
+*ledger*.json
+*credentials*.json
+*.pem
+.ruff_cache/
+
+# 原本や設定を local/ の外に誤って置いた場合の保護
+*掃除当番*.md
+2027.json
+history-2026.json
+destination.json
+context.json
+*-jobs.json
+connector.lock
+
+# 配布用の仮名データと空の投稿先
+!/samples/source/history-2026.md
+!/samples/2027.json
+!/samples/destination.json
